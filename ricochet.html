@@ -27,7 +27,7 @@ h2{font-size:1.15rem}
 .power{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-top:10px;color:var(--mint);font-size:.9rem}.power input{grid-column:span 2;width:100%;margin:0;accent-color:var(--mint);min-height:27px}.power-scale{grid-column:span 2;display:flex;justify-content:space-between;color:var(--dim);font-size:.77rem;margin-top:-2px}#fire{touch-action:none;user-select:none}
 .controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .controls button{flex:1;white-space:nowrap}
-#next[hidden]{display:none}
+#next[hidden],#backTrial[hidden]{display:none}
 @media(max-width:610px){.layout{grid-template-columns:1fr}header{align-items:start}.board{width:min(100%,395px);margin:auto}aside{width:min(100%,395px);margin:auto}}
 </style>
 </head>
@@ -42,7 +42,7 @@ h2{font-size:1.15rem}
 <label class="power" for="power"><span>發射力度</span><output id="powerText" for="power"></output><input type="range" id="power" min="-90" max="90" value="-38" aria-describedby="powerScale"><span class="power-scale" id="powerScale"><span>最輕</span><span>最強</span><span>最輕</span></span></label>
 <div class="controls"><button id="left" aria-label="往左微調">↶</button><button id="fire" class="primary">發射</button><button id="right" aria-label="往右微調">↷</button></div>
 <p id="status" role="status"></p>
-<div class="controls"><button id="next" class="primary" hidden>下一關</button><button id="retry">重新開始</button></div>
+<div class="controls"><button id="next" class="primary" hidden>下一關</button><button id="retry">重新開始</button><button id="backTrial" hidden>返回無盡</button></div>
 </aside></div>
 </main>
 <script>
@@ -53,6 +53,11 @@ const tutorials=[
   {name:"借牆繞路",goal:"紅色擋板會攔下光球。試著借左右牆反彈。",target:[180,65],walls:[[100,150,160,40]],gates:[],angle:22},
   {name:"雙封條快遞",goal:"以任意順序穿過兩個金色封條，再到綠色收件口。",target:[115,59],walls:[[153,83,65,47]],gates:[[325,282],[37,123]],angle:48}
 ];
+const deflectionTrial={
+  name:"偏轉封條挑戰",
+  goal:"穿過金色封條與紫色封條，再送到綠色收件口。紫色封條會讓球順時針偏轉 30°，每次發射只觸發一次。",
+  target:[73,60],walls:[[112,66,65,26]],gates:[[275,297],[110,120,30]],angle:-17
+};
 const id=name=>document.getElementById(name);
 const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
@@ -66,6 +71,7 @@ const wallDistance=(b,[x,y,w,h])=>Math.hypot(b.x-clamp(b.x,x,x+w),b.y-clamp(b.y,
 let best=0;
 try {const saved=Number(localStorage.getItem("ricochet-endless-best"));if(Number.isSafeInteger(saved)&&saved>=0)best=saved;} catch {}
 function buildLevel(index) {
+  if(index===-1)return deflectionTrial;
   if(index<tutorials.length)return tutorials[index];
   const difficulty=index-tutorials.length;
   let seed=Number(BigInt(index)%4294967296n)>>>0;
@@ -157,6 +163,11 @@ function advance(b,course=current) {
     if(!b.gates.has(index)&&near(b,gate,radius)) {
       b.gates.add(index);
       b.energy=Math.max(0,b.energy-GATE_COST);
+      const turn=rad(gate[2]||0);
+      if(turn) {
+        [b.vx,b.vy]=[b.vx*Math.cos(turn)-b.vy*Math.sin(turn),
+          b.vx*Math.sin(turn)+b.vy*Math.cos(turn)];
+      }
     }
   }
   if(near(b,course.target,radius)&&b.gates.size===course.gates.length&&b.bounces>=(course.minBounces||0)) {
@@ -195,10 +206,19 @@ function draw() {
     ctx.fillStyle="#6c263b";ctx.fillRect(x,y,w,h);
     ctx.strokeStyle="#ff8398";ctx.strokeRect(x+.5,y+.5,w-1,h-1);
   }
-  current.gates.forEach(([x,y],i)=>{
+  current.gates.forEach(([x,y,turn],i)=>{
     const active=ball?.gates.has(i);
-    circle(x,y,ring,active?"#77ffc7":"#ffca72",active?"#144539":"#553719");
-    circle(x,y,Math.max(2,ring*.24),null,active?"#77ffc7":"#ffe0a3");
+    const color=active?"#77ffc7":turn?"#d2b5ff":"#ffca72";
+    circle(x,y,ring,color,active?"#144539":turn?"#392b65":"#553719");
+    if(turn) {
+      ctx.font="bold "+Math.max(13,ring)+"px system-ui";
+      ctx.textAlign="center";
+      ctx.textBaseline="middle";
+      ctx.fillStyle=color;
+      ctx.fillText(turn>0?"↻":"↺",x,y);
+    } else {
+      circle(x,y,Math.max(2,ring*.24),null,color);
+    }
   });
   const [gx,gy]=current.target;
   ctx.save();ctx.shadowColor="#77ffc7";ctx.shadowBlur=14;ctx.lineWidth=2;
@@ -219,7 +239,7 @@ function draw() {
   ctx.save();ctx.shadowColor="#8bebff";ctx.shadowBlur=18;circle(light.x,light.y,R,"#fff","#a4edff");ctx.restore();
 }
 function sync(message) {
-  id("name").textContent="第 "+(level+1)+" 關 · "+current.name;
+  id("name").textContent=level===-1 ? current.name : "第 "+(level+1)+" 關 · "+current.name;
   id("goal").textContent=current.goal||
     "穿過全部 "+current.gates.length+" 道封條，順序自由。至少反彈 "+current.minBounces+" 次，最後低速入港。最高通關："+best;
   id("status").textContent=message;
@@ -229,8 +249,10 @@ function sync(message) {
   id("power").setAttribute("aria-valuetext", power+"% 力度");
   id("powerText").textContent=power+"%";
   id("left").disabled=id("right").disabled=phase!=="aim";
+  id("backTrial").hidden=level!==-1||phase==="won";
   id("next").hidden=phase!=="won";
-  id("levels").querySelectorAll("button").forEach((button,i)=>button.setAttribute("aria-current",String(i===level)));
+  id("next").textContent=level===-1 ? "繼續無盡" : "下一關";
+  id("levels").querySelectorAll("button").forEach(button=>button.setAttribute("aria-current",String(Number(button.dataset.level)===level)));
   draw();
 }
 function start(index=level) {
@@ -264,7 +286,9 @@ function animate(time) {
     }
     sync("派送成功！ 第 "+shot+" 次發射 · 反彈 "+ball.bounces+" 次。");
   } else if(ball.end) {
-    const message=ball.end;
+    const message=level===-1&&ball.gates.has(1)&&!ball.gates.has(0)
+      ? "先穿過紫色封條，光球被帶離路線了。試試先瞄右邊的金色封條。"
+      : ball.end;
     phase="aim";trail=[];
     sync(message);
   } else {
@@ -303,10 +327,16 @@ canvas.addEventListener("keydown",event=>{
 tutorials.forEach(({name},index)=>{
   const button=document.createElement("button");
   button.textContent=String(index+1);
+  button.dataset.level=index;
   button.setAttribute("aria-label",(index+1)+" "+name);
   button.onclick=()=>start(index);
   id("levels").append(button);
 });
+const trialButton=document.createElement("button");
+trialButton.textContent="偏轉挑戰";
+trialButton.dataset.level="-1";
+trialButton.onclick=()=>start(-1);
+id("levels").append(trialButton);
 function setPowerPosition(value) {
   powerPosition=clamp(Math.round(value),-90,90);
   power=100-Math.abs(powerPosition);
@@ -356,7 +386,8 @@ id("fire").onclick=event=>{
   fire();
 };
 id("retry").onclick=()=>start();
-id("next").onclick=()=>start(level+1);
+id("backTrial").onclick=()=>start(best);
+id("next").onclick=()=>start(level===-1?best:level+1);
 id("left").onclick=()=>aim(angle-1);
 id("right").onclick=()=>aim(angle+1);
 start(best);
