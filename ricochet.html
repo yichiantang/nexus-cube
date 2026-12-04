@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1a0e2f">
-<title>折光快递 · 三千关航线</title>
+<title>折光快递 · 万关航线</title>
 <style>
 :root{
   color-scheme:dark;--ink:#fff2ff;--muted:#cbb9d9;--line:#624284;--neon:#ef76ff;
@@ -156,6 +156,24 @@ const chapters=[
   {name:"终航前线",gates:12,bounces:6,walls:15,travel:626,turns:3,deflect:45,radius:9,guide:12},
   {name:"三千终航",gates:12,bounces:6,walls:15,travel:627,turns:3,deflect:45,radius:9,guide:11}
 ];
+const extendedRoutes=[
+  {name:"折线长廊",gates:12,bounces:6,turns:3,travel:617,radius:9,guide:11},
+  {name:"十三封条",gates:13,bounces:6,turns:3,travel:610,radius:9,guide:10},
+  {name:"四重偏转",gates:13,bounces:6,turns:4,travel:612,radius:9,guide:10},
+  {name:"窄环交错",gates:13,bounces:6,turns:4,travel:614,radius:8.5,guide:9},
+  {name:"回旋密阵",gates:13,bounces:7,turns:4,travel:615,radius:8.5,guide:9},
+  {name:"极窄接力",gates:13,bounces:7,turns:4,travel:616,radius:8,guide:8},
+  {name:"万关终航",gates:13,bounces:7,turns:4,travel:617,radius:8,guide:8}
+];
+const turnVariations=[
+  [.19,.39,.62,.80],[.20,.44,.65,.79],[.26,.46,.61,.76],[.17,.37,.57,.78],[.22,.45,.68,.82]
+];
+for(const route of extendedRoutes){
+  for(let section=0;section<10;section++){
+    chapters.push({...route,walls:15+Math.floor(section/4),deflect:[35,40,45,50,30][section%5],
+      turnStops:turnVariations[section%turnVariations.length],spacing:Math.max(28,32-Math.floor(section/2))});
+  }
+}
 const CAMPAIGN_LENGTH=chapters.length*CHAPTER_SIZE;
 const campaignChapter=index=>Math.min(chapters.length-1,Math.max(0,Math.floor(index/CHAPTER_SIZE)));
 const id=name=>document.getElementById(name);
@@ -189,13 +207,13 @@ function buildLevel(index) {
   const base={
     name:chapter.name,angle:0,radius:chapter.radius,guideSteps:chapter.guide
   };
-  for(let attempt=0;attempt<240;attempt++) {
+  for(let attempt=0;attempt<(chapter.turnStops?480:240);attempt++) {
     const solution=(random(2)?-1:1)*(43+random(40));
     const targetStep=travel+random(45);
     const turns=[];
     let path=trace(solution,targetStep,turns,base.radius);
     for(let turnIndex=0;turnIndex<chapter.turns;turnIndex++){
-      const step=Math.floor(targetStep*[.24,.54,.73][turnIndex]);
+      const step=Math.floor(targetStep*(chapter.turnStops||[.24,.54,.73])[turnIndex]);
       const point=path[step];
       turns.push([point.x,point.y,(random(2)?1:-1)*(chapter.deflect??(chapter.turns===2?30:25))]);
       path=trace(solution,targetStep,turns,base.radius);
@@ -204,13 +222,14 @@ function buildLevel(index) {
     if(endpoint.bounces<routeBounces||near(endpoint,[START.x,START.y],48))continue;
     const target=[endpoint.x,endpoint.y];
     const gates=[...turns];
+    const spacing=chapter.spacing||34;
     for(let i=1;gates.length<gateCount&&i<=gateCount*3;i++){
       const point=path[Math.floor(i*(path.length-1)/(gateCount*3+1))];
-      if(gates.some(gate=>near(point,gate,34))||near(point,target,34)||near(point,[START.x,START.y],30))continue;
+      if(gates.some(gate=>near(point,gate,spacing))||near(point,target,spacing)||near(point,[START.x,START.y],30))continue;
       gates.push([point.x,point.y]);
     }
-    if(gates.length!==gateCount||turns.some((gate,i)=>near({x:gate[0],y:gate[1]},target,34)
-      || turns.slice(0,i).some(other=>near({x:gate[0],y:gate[1]},other,34))))continue;
+    if(gates.length!==gateCount||turns.some((gate,i)=>near({x:gate[0],y:gate[1]},target,spacing)
+      || turns.slice(0,i).some(other=>near({x:gate[0],y:gate[1]},other,spacing))))continue;
     const walls=[];
     for(let i=0;i<270&&walls.length<chapter.walls;i++) {
       const candidate=[20+random(285),24+random(300),20+random(23),14+random(17)];
@@ -491,10 +510,10 @@ function animate(time) {
       best=level+1;
       try {localStorage.setItem("ricochet-endless-best",String(best));} catch {}
     }
-    const title=level===CAMPAIGN_LENGTH-1?"三千关全通关！":"派送成功！";
+    const title=level===CAMPAIGN_LENGTH-1?"万关全通关！":"派送成功！";
     sync(title+" 第 "+shot+" 次发射 · 反弹 "+ball.bounces+" 次。");
     const nextLevel=level+1;
-    id("winTitle").textContent=nextLevel===CAMPAIGN_LENGTH?"恭喜！3000 关全部通关":"恭喜通关！";
+    id("winTitle").textContent=nextLevel===CAMPAIGN_LENGTH?"恭喜！"+CAMPAIGN_LENGTH+" 关全部通关":"恭喜通关！";
     id("winMessage").textContent="即将进入第 "+(nextLevel+1)+" 关";
     id("winDialog").showModal();
     advanceTimer=setTimeout(()=>start(nextLevel),ADVANCE_DELAY);
