@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#091727">
-<title>折光快遞 · 無盡闖關</title>
+<title>折光快遞 · 千關航線</title>
 <style>
 :root{color-scheme:dark;--night:#091727;--ink:#edfaff;--mint:#77ffc7;--dim:#b4cfe3;--edge:#38556f}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(ellipse at 20% 0,#183c55,#091727 60%);color:var(--ink);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
 main{width:min(820px,100%);margin:auto;padding:clamp(12px,3vw,28px)}
+.chapter-picker{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.chapter-picker label{font-size:.88rem;color:var(--dim)}.chapter-picker input{width:6em}.chapter-picker select,.chapter-picker input{min-height:44px;max-width:100%;font:inherit;background:#162d43;color:var(--ink);border:1px solid var(--edge);border-radius:9px;padding:5px 7px}.chapter-picker button[hidden]{display:none}
 header{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
 h1,h2,p{margin:0}h1{font-size:clamp(30px,7vw,51px);letter-spacing:-.06em;line-height:1}
 nav{display:flex;gap:6px;flex-wrap:wrap}
@@ -36,6 +37,7 @@ dialog::backdrop{background:#081421cc}
 </head>
 <body><main>
 <header><h1>折光快遞</h1><nav id="levels" aria-label="選擇關卡"></nav></header>
+<div class="chapter-picker"><label for="chapter">章節</label><select id="chapter"></select><label for="previewLevel">關卡</label><input id="previewLevel" type="number" min="1" max="1000" step="1" inputmode="numeric"><button id="previewChapter">試玩此關</button><button id="resumeCampaign" hidden>返回正式闖關</button></div>
 <div class="layout">
 <section class="board" aria-label="反彈球場"><canvas id="arena" width="360" height="400" tabindex="0" aria-describedby="instructions"></canvas></section>
 <aside>
@@ -66,6 +68,21 @@ const deflectionTrial={
   goal:"穿過金色封條與紫色封條，再送到綠色收件口。紫色封條會讓球順時針偏轉 30°，每次發射只觸發一次。",
   target:[73,60],walls:[[112,66,65,26]],gates:[[275,297],[110,120,30]],angle:-17,hintGate:0
 };
+const CAMPAIGN_LENGTH=1000, CHAPTER_SIZE=100;
+const chapters=[
+  {name:"起航",gates:4,bounces:2,walls:5,travel:225,turns:0,dock:0,radius:16,arrival:135,guide:42},
+  {name:"側牆航道",gates:5,bounces:3,walls:7,travel:300,turns:0,dock:0,radius:15,arrival:125,guide:38},
+  {name:"偏轉初航",gates:5,bounces:3,walls:8,travel:345,turns:1,dock:0,radius:15,arrival:120,guide:34},
+  {name:"密集障礙",gates:6,bounces:4,walls:9,travel:390,turns:1,dock:0,radius:14,arrival:110,guide:31},
+  {name:"定向入港",gates:6,bounces:4,walls:9,travel:425,turns:1,dock:42,radius:14,arrival:105,guide:29},
+  {name:"雙重偏轉",gates:6,bounces:4,walls:10,travel:465,turns:2,dock:40,radius:13,arrival:100,guide:27},
+  {name:"窄角航線",gates:7,bounces:5,walls:10,travel:500,turns:2,dock:37,radius:13,arrival:95,guide:25},
+  {name:"低速隘口",gates:7,bounces:5,walls:11,travel:535,turns:2,dock:34,radius:12,arrival:90,guide:23},
+  {name:"長程快遞",gates:8,bounces:6,walls:11,travel:565,turns:2,dock:31,radius:12,arrival:85,guide:21},
+  {name:"千關終航",gates:8,bounces:6,walls:12,travel:590,turns:2,dock:28,radius:11,arrival:80,guide:19}
+];
+const campaignChapter=index=>Math.min(chapters.length-1,Math.max(0,Math.floor(index/CHAPTER_SIZE)));
+let practice=false;
 const id=name=>document.getElementById(name);
 const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
@@ -82,50 +99,76 @@ try {const saved=Number(localStorage.getItem("ricochet-endless-best"));if(Number
 function buildLevel(index) {
   if(index===-1)return deflectionTrial;
   if(index<tutorials.length)return tutorials[index];
-  const difficulty=index-tutorials.length;
+  const chapter=chapters[campaignChapter(index)];
+  const within=index%CHAPTER_SIZE;
   let seed=Number(BigInt(index)%4294967296n)>>>0;
   const random=max=>{
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
     return Math.floor(seed/4294967296*max);
   };
-  const gateCount=Math.min(8,1+Math.floor(difficulty/3));
-  const wallCount=Math.min(12,2+Math.floor(difficulty/2));
-  const radius=Math.max(9,17-Math.floor(difficulty/4));
-  const minBounces=Math.min(6,1+Math.floor(difficulty/6));
-  const travel=145+Math.min(455,difficulty*10);
+  const firstChapter=index<CHAPTER_SIZE;
+  const gateCount=firstChapter ? Math.min(chapter.gates,1+Math.floor(index/24)) : chapter.gates;
+  const minBounces=firstChapter&&index<35 ? 1 : chapter.bounces;
+  const travel=firstChapter ? 140+Math.floor(within*.85) : chapter.travel+Math.floor(within*.25);
   const base={
-    name:"無盡派送",angle:0,radius,minBounces,
-    guideSteps:Math.max(18,42-difficulty),arrivalMax:Math.max(70,145-difficulty*3)
+    name:chapter.name,angle:0,radius:chapter.radius,minBounces,
+    guideSteps:chapter.guide,arrivalMax:chapter.arrival
   };
-  for(let attempt=0;attempt<120;attempt++) {
-    const solution=(random(2)?-1:1)*(48+random(35));
-    const ball=newBall(solution),path=[];
-    const targetStep=travel+random(75);
-    for(let i=0;i<targetStep;i++){moveBall(ball);path.push({...ball});}
+  for(let attempt=0;attempt<240;attempt++) {
+    const solution=(random(2)?-1:1)*(43+random(40));
+    const targetStep=travel+random(45);
+    const turns=[];
+    let path=trace(solution,targetStep,turns,base.radius);
+    for(let turnIndex=0;turnIndex<chapter.turns;turnIndex++){
+      const step=Math.floor(targetStep*(turnIndex===0?.24:.54));
+      const point=path[step];
+      turns.push([point.x,point.y,(random(2)?1:-1)*(chapter.turns===2?30:25)]);
+      path=trace(solution,targetStep,turns,base.radius);
+    }
     const endpoint=path.at(-1);
-    if(ball.bounces<minBounces||near(endpoint,[START.x,START.y],48))continue;
+    if(endpoint.bounces<minBounces||near(endpoint,[START.x,START.y],48))continue;
     const target=[endpoint.x,endpoint.y];
-    const gates=Array.from({length:gateCount},(_,i)=>{
-      const point=path[Math.floor((i+1)*path.length/(gateCount+1))];
-      return [point.x,point.y];
-    });
-    if(gates.some((gate,i)=>near({x:gate[0],y:gate[1]},target,34)
-      || gates.slice(0,i).some(other=>near({x:gate[0],y:gate[1]},other,31))))continue;
+    const gates=[...turns];
+    for(let i=1;gates.length<gateCount&&i<=gateCount*3;i++){
+      const point=path[Math.floor(i*(path.length-1)/(gateCount*3+1))];
+      if(gates.some(gate=>near(point,gate,34))||near(point,target,34)||near(point,[START.x,START.y],30))continue;
+      gates.push([point.x,point.y]);
+    }
+    if(gates.length!==gateCount||turns.some((gate,i)=>near({x:gate[0],y:gate[1]},target,34)
+      || turns.slice(0,i).some(other=>near({x:gate[0],y:gate[1]},other,34))))continue;
     const walls=[];
-    for(let i=0;i<300&&walls.length<wallCount;i++) {
-      const candidate=[20+random(285),24+random(300),21+random(26),15+random(19)];
+    for(let i=0;i<270&&walls.length<chapter.walls;i++) {
+      const candidate=[20+random(285),24+random(300),20+random(23),14+random(17)];
       const [x,y,w,h]=candidate;
       if(walls.some(([a,b,c,d])=>x<a+c+8&&x+w+8>a&&y<b+d+8&&y+h+8>b))continue;
-      if(wallDistance(START,candidate)<38||path.some(point=>wallDistance(point,candidate)<R+radius+4))continue;
+      if(wallDistance(START,candidate)<40||path.some(point=>wallDistance(point,candidate)<R+base.radius+4))continue;
       walls.push(candidate);
     }
-    const layout={...base,target,gates,walls};
+    const dock=chapter.dock ? {x:endpoint.vx/3,y:endpoint.vy/3,min:Math.cos(rad(chapter.dock))} : null;
+    const layout={...base,target,gates,walls,dock};
     const landing=hasSoftLanding(layout,solution);
-    if(landing)return {...layout,hintGate:landing.firstGate};
+    if(landing)return {...layout,hintGate:landing.firstGate,verifiedAim:solution};
   }
-  // This simple bank remains playable if the sampled paths intersect too often.
   const direction=index%2?1:-1;
-  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]],hintGate:0};
+  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]],hintGate:0,fallback:true};
+}
+function steer(ball,turn) {
+  const a=rad(turn),cos=Math.cos(a),sin=Math.sin(a);
+  [ball.vx,ball.vy]=[ball.vx*cos-ball.vy*sin,ball.vx*sin+ball.vy*cos];
+}
+function trace(direction,steps,gates,radius) {
+  const ball=newBall(direction),path=[];
+  for(let i=0;i<steps;i++){
+    moveBall(ball);
+    for(const [index,gate] of gates.entries()){
+      if(!ball.gates.has(index)&&near(ball,gate,radius)){
+        ball.gates.add(index);
+        steer(ball,gate[2]);
+      }
+    }
+    path.push({x:ball.x,y:ball.y,vx:ball.vx,vy:ball.vy,bounces:ball.bounces});
+  }
+  return path;
 }
 function hasSoftLanding(course,direction) {
   const practice={...course,arrivalMax:Infinity};
@@ -173,17 +216,18 @@ function advance(b,course=current) {
     if(!b.gates.has(index)&&near(b,gate,radius)) {
       b.gates.add(index);
       b.energy=Math.max(0,b.energy-GATE_COST);
-      const turn=rad(gate[2]||0);
-      if(turn) {
-        [b.vx,b.vy]=[b.vx*Math.cos(turn)-b.vy*Math.sin(turn),
-          b.vx*Math.sin(turn)+b.vy*Math.cos(turn)];
-      }
+      if(gate[2])steer(b,gate[2]);
     }
   }
   if(near(b,course.target,radius)&&b.gates.size===course.gates.length&&b.bounces>=(course.minBounces||0)) {
-    b.end=b.energy>(course.arrivalMax??Infinity)
-      ? "入港太快，光球衝過收件口。試著降低力度。"
-      : "delivered";
+    const dock=course.dock;
+    if(dock&&(b.vx*dock.x+b.vy*dock.y)/3<dock.min){
+      b.end="入港方向不對。順著收件口的綠色箭頭進入。";
+    } else {
+      b.end=b.energy>(course.arrivalMax??Infinity)
+        ? "入港太快，光球衝過收件口。試著降低力度。"
+        : "delivered";
+    }
   } else if(b.energy<=0||b.steps>=1100) {
     b.end="能量耗盡，光球停下了。試著蓄力更久，或走更短的路。";
   }
@@ -237,6 +281,13 @@ function draw() {
   const [gx,gy]=current.target;
   ctx.save();ctx.shadowColor="#77ffc7";ctx.shadowBlur=14;ctx.lineWidth=2;
   circle(gx,gy,ring,"#77ffc7","#133c35");circle(gx,gy,ring*.55,"#77ffc7");ctx.restore();
+  if(current.dock){
+    const dock=current.dock,x=gx-dock.x*(ring+6),y=gy-dock.y*(ring+6);
+    ctx.strokeStyle="#77ffc7";ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(x-dock.x*13,y-dock.y*13);ctx.lineTo(x,y);
+    ctx.lineTo(x-dock.x*6+dock.y*5,y-dock.y*6-dock.x*5);
+    ctx.moveTo(x,y);ctx.lineTo(x-dock.x*6-dock.y*5,y-dock.y*6+dock.x*5);ctx.stroke();
+  }
   if(phase==="aim") {
     const guide=newBall();
     ctx.strokeStyle="#aadcf0cc";ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(guide.x,guide.y);
@@ -253,9 +304,13 @@ function draw() {
   ctx.save();ctx.shadowColor="#8bebff";ctx.shadowBlur=18;circle(light.x,light.y,R,"#fff","#a4edff");ctx.restore();
 }
 function sync(message) {
-  id("name").textContent=level===-1 ? current.name : "第 "+(level+1)+" 關 · "+current.name;
+  const mode=practice?"試玩 · ":level>=CAMPAIGN_LENGTH?"無盡 · ":"";
+  id("name").textContent=level===-1 ? current.name : mode+"第 "+(level+1)+" 關 · "+current.name;
+  id("resumeCampaign").hidden=!practice;
   id("goal").textContent=current.goal||
-    "穿過全部 "+current.gates.length+" 道封條，順序自由。至少反彈 "+current.minBounces+" 次，最後低速入港。最高通關："+best;
+    "穿過全部 "+current.gates.length+" 道封條，至少反彈 "+current.minBounces+" 次。"
+    +(current.gates.some(gate=>gate[2])?"紫色封條會偏轉球路。":"")
+    +(current.dock?"順著綠色箭頭低速入港。":"低速入港。")+" 正式進度："+Math.min(best,CAMPAIGN_LENGTH)+"/"+CAMPAIGN_LENGTH;
   id("status").textContent=message;
   id("fire").disabled=phase!=="aim";
   id("power").disabled=phase!=="aim";
@@ -269,15 +324,16 @@ function sync(message) {
   id("hintNote").textContent=hintRevealed?"先穿過發亮的這一顆封條。":"";
   id("backTrial").hidden=level!==-1||phase==="won";
   id("next").hidden=phase!=="won";
-  id("next").textContent=level===-1 ? "繼續無盡" : "下一關";
+  id("next").textContent=level===-1?"返回正式闖關":level===CAMPAIGN_LENGTH-1?"繼續無盡":"下一關";
   id("levels").querySelectorAll("button").forEach(button=>button.setAttribute("aria-current",String(Number(button.dataset.level)===level)));
   draw();
 }
-function start(index=level) {
+function start(index=level,asPractice=practice) {
   cancelAnimationFrame(frame);
   cancelAnimationFrame(chargeFrame);
   chargeStarted=null;
   hintRevealed=false;
+  practice=asPractice;
   level=index;current=buildLevel(level);angle=current.angle;phase="aim";ball=null;trail=[];shot=0;
   sync("移動瞄準線，看看光球會往哪裡反彈。");
 }
@@ -299,11 +355,12 @@ function animate(time) {
   }
   if(ball.end==="delivered") {
     phase="won";
-    if(level+1>best){
+    if(!practice&&level+1>best){
       best=level+1;
       try {localStorage.setItem("ricochet-endless-best",String(best));} catch {}
     }
-    sync("派送成功！ 第 "+shot+" 次發射 · 反彈 "+ball.bounces+" 次。");
+    const title=level===CAMPAIGN_LENGTH-1&&!practice?"千關全通關！":"派送成功！";
+    sync(title+" 第 "+shot+" 次發射 · 反彈 "+ball.bounces+" 次。");
   } else if(ball.end) {
     const message=level===-1&&ball.gates.has(1)&&!ball.gates.has(0)
       ? "先穿過紫色封條，光球被帶離路線了。試試先瞄右邊的金色封條。"
@@ -348,13 +405,13 @@ tutorials.forEach(({name},index)=>{
   button.textContent=String(index+1);
   button.dataset.level=index;
   button.setAttribute("aria-label",(index+1)+" "+name);
-  button.onclick=()=>start(index);
+  button.onclick=()=>start(index,false);
   id("levels").append(button);
 });
 const trialButton=document.createElement("button");
 trialButton.textContent="偏轉挑戰";
 trialButton.dataset.level="-1";
-trialButton.onclick=()=>start(-1);
+trialButton.onclick=()=>start(-1,false);
 id("levels").append(trialButton);
 function setPowerPosition(value) {
   powerPosition=clamp(Math.round(value),-90,90);
@@ -430,8 +487,21 @@ id("hintDialog").addEventListener("close",()=>{
   sync(id("status").textContent);
 });
 id("retry").onclick=()=>start();
-id("backTrial").onclick=()=>start(best);
-id("next").onclick=()=>start(level===-1?best:level+1);
+id("backTrial").onclick=()=>start(best,false);
+id("next").onclick=()=>level===-1?start(best,false):start(level+1);
+for(const [index,chapter] of chapters.entries()) {
+  id("chapter").append(new Option((index+1)+" · "+chapter.name+"（"+(index*CHAPTER_SIZE+1)+"–"+((index+1)*CHAPTER_SIZE)+"）",index));
+}
+id("chapter").value=campaignChapter(best);
+id("previewLevel").value=Math.min(best+1,CAMPAIGN_LENGTH);
+id("chapter").onchange=()=>{id("previewLevel").value=Number(id("chapter").value)*CHAPTER_SIZE+1;};
+id("previewChapter").onclick=()=>{
+  if(!id("previewLevel").value||!id("previewLevel").reportValidity())return;
+  const index=Number(id("previewLevel").value)-1;
+  id("chapter").value=campaignChapter(index);
+  start(index,true);
+};
+id("resumeCampaign").onclick=()=>start(best,false);
 id("left").onclick=()=>aim(angle-1);
 id("right").onclick=()=>aim(angle+1);
 start(best);
