@@ -37,7 +37,7 @@ h2{font-size:1.15rem}
 <section class="board" aria-label="反彈球場"><canvas id="arena" width="360" height="400" tabindex="0" aria-describedby="instructions"></canvas></section>
 <aside>
 <h2 id="name"></h2>
-<p id="instructions" class="hint">在球場上點一下或拖動來瞄準，再按「發射」；也可以長按蓄力，放開就發射。</p>
+<p id="instructions" class="hint">在球場上點一下或拖動來瞄準，再按「發射」；長按「發射」時，力度指針會來回移動，放開就鎖定力度並發射。</p>
 <p id="goal" class="hint"></p>
 <label class="power" for="power"><span>發射力度</span><output id="powerText" for="power"></output><input type="range" id="power" min="-90" max="90" value="-38" aria-describedby="powerScale"><span class="power-scale" id="powerScale"><span>最輕</span><span>最強</span><span>最輕</span></span></label>
 <div class="controls"><button id="left" aria-label="往左微調">↶</button><button id="fire" class="primary">發射</button><button id="right" aria-label="往右微調">↷</button></div>
@@ -57,6 +57,7 @@ const id=name=>document.getElementById(name);
 const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
 let power=62, powerPosition=-38, chargeStarted=null, initialPosition=-38, chargeFrame, ignoreFireClick=false;
+const HOLD_DELAY=200, METER_TRAVERSE=1000;
 const energyFor=value=>90+(MAX_ENERGY-90)*(value/100)**2;
 const rad=deg=>deg*Math.PI/180;
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
@@ -317,12 +318,14 @@ function setPowerPosition(value) {
 function charge(time) {
   if(chargeStarted===null)return;
   const elapsed=time-chargeStarted;
-  if(elapsed>=200)setPowerPosition(chargePosition(elapsed));
+  if(elapsed>=HOLD_DELAY)setPowerPosition(chargePosition(elapsed));
   chargeFrame=requestAnimationFrame(charge);
 }
 function chargePosition(elapsed) {
-  const side=initialPosition>0?1:-1;
-  return side*Math.max(0,90-(elapsed-200)*.09);
+  const start=initialPosition<=0 ? initialPosition+90 : 270-initialPosition;
+  const distance=Math.max(0,elapsed-HOLD_DELAY)*180/METER_TRAVERSE;
+  const cycle=(start+distance)%360;
+  return (cycle<=180 ? cycle : 360-cycle)-90;
 }
 id("power").oninput=event=>setPowerPosition(Number(event.target.value));
 id("fire").addEventListener("pointerdown",event=>{
@@ -337,7 +340,7 @@ id("fire").addEventListener("pointerup",()=>{
   const elapsed=performance.now()-chargeStarted;
   chargeStarted=null;
   cancelAnimationFrame(chargeFrame);
-  setPowerPosition(elapsed<200?initialPosition:chargePosition(elapsed));
+  setPowerPosition(elapsed<HOLD_DELAY?initialPosition:chargePosition(elapsed));
   ignoreFireClick=true;
   fire();
 });
