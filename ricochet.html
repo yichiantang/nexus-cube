@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#091727">
+<title>折光快遞 · 反彈解謎</title>
+<style>
+:root{color-scheme:dark;--night:#091727;--ink:#edfaff;--mint:#77ffc7;--dim:#b4cfe3;--edge:#38556f}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 20% 0,#183c55,#091727 60%);color:var(--ink);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{width:min(820px,100%);margin:auto;padding:clamp(12px,3vw,28px)}
+header{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:12px}
+h1,h2,p{margin:0}h1{font-size:clamp(30px,7vw,51px);letter-spacing:-.06em;line-height:1}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+button{min-height:44px;padding:6px 11px;font:inherit;cursor:pointer;border:1px solid var(--edge);border-radius:9px;background:#162d43;color:var(--ink)}
+button:focus-visible,canvas:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button.primary,button[aria-current=true]{background:var(--mint);color:#052319;border-color:var(--mint);font-weight:750}
+.layout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(240px,.9fr);gap:12px}
+.board,aside{background:#102438;border:1px solid var(--edge);border-radius:14px;padding:10px;min-width:0}
+canvas{display:block;width:100%;aspect-ratio:9/10;touch-action:none;border-radius:9px;cursor:crosshair}
+aside{padding:14px;height:max-content}
+h2{font-size:1.15rem}
+.hint,#status{color:var(--dim);font-size:.9rem;margin:7px 0}
+#status{min-height:2.7em;color:var(--mint)}
+.controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.controls button{flex:1;white-space:nowrap}
+#next[hidden]{display:none}
+@media(max-width:610px){.layout{grid-template-columns:1fr}header{align-items:start}.board{width:min(100%,395px);margin:auto}aside{width:min(100%,395px);margin:auto}}
+</style>
+</head>
+<body><main>
+<header><h1>折光快遞</h1><nav id="levels" aria-label="選擇關卡"></nav></header>
+<div class="layout">
+<section class="board" aria-label="反彈球場"><canvas id="arena" width="360" height="400" tabindex="0" aria-describedby="instructions"></canvas></section>
+<aside>
+<h2 id="name"></h2>
+<p id="instructions" class="hint">在球場上點一下或拖動來瞄準，再按「發射」。虛線顯示反彈路線。</p>
+<p id="goal" class="hint"></p>
+<div class="controls"><button id="left" aria-label="往左微調">↶</button><button id="fire" class="primary">發射</button><button id="right" aria-label="往右微調">↷</button></div>
+<p id="status" role="status"></p>
+<div class="controls"><button id="next" class="primary" hidden>下一關</button><button id="retry">重新開始</button></div>
+</aside></div>
+</main>
+<script>
+"use strict";
+const W=360,H=400,R=8,START={x:180,y:350};
+const levels=[
+  {name:"第一次派送",goal:"將光球送進綠色收件口。",target:[180,62],walls:[],gates:[],angle:0},
+  {name:"借牆繞路",goal:"紅色擋板會攔下光球。試著借左右牆反彈。",target:[180,65],walls:[[100,150,160,40]],gates:[],angle:22},
+  {name:"雙封條快遞",goal:"依序穿過 1、2 號金色封條，再到綠色收件口。",target:[115,59],walls:[[153,83,65,47]],gates:[[325,282],[37,123]],angle:48}
+];
+const id=name=>document.getElementById(name);
+const canvas=id("arena"), ctx=canvas.getContext("2d");
+let level, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
+const rad=deg=>deg*Math.PI/180;
+const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
+const near=(b,[x,y],radius)=>Math.hypot(b.x-x,b.y-y)<=radius;
+function newBall() {
+  return {...START,vx:Math.sin(rad(angle))*3,vy:-Math.cos(rad(angle))*3,gates:0,steps:0,bounces:0,end:""};
+}
+function advance(b) {
+  const current=levels[level];
+  b.x+=b.vx;
+  b.y+=b.vy;
+  b.steps++;
+  if(b.x<R||b.x>W-R) {
+    b.x=b.x<R ? 2*R-b.x : 2*(W-R)-b.x;
+    b.vx=-b.vx;
+    b.bounces++;
+  }
+  if(b.y<R||b.y>H-R) {
+    b.y=b.y<R ? 2*R-b.y : 2*(H-R)-b.y;
+    b.vy=-b.vy;
+    b.bounces++;
+  }
+  if(current.walls.some(([x,y,w,h])=>Math.hypot(b.x-clamp(b.x,x,x+w),b.y-clamp(b.y,y,y+h))<R)) {
+    b.end="光球碰到紅色擋板。換一個角度再試。";
+    return;
+  }
+  if(current.gates[b.gates]&&near(b,current.gates[b.gates],19)) b.gates++;
+  if(near(b,current.target,19)) {
+    b.end=b.gates===current.gates.length?"delivered":"先依序穿過兩個金色封條。";
+  } else if(b.steps>=520) {
+    b.end="光球耗盡了能量。再調整一下方向。";
+  }
+}
+function circle(x,y,r,stroke,fill) {
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,Math.PI*2);
+  if(fill){ctx.fillStyle=fill;ctx.fill();}
+  if(stroke){ctx.strokeStyle=stroke;ctx.stroke();}
+}
+function draw() {
+  const ratio=window.devicePixelRatio||1;
+  const width=Math.max(W,Math.round(canvas.clientWidth*ratio)),height=Math.round(width*H/W);
+  if(!layoutSize||width!==layoutSize) {
+    canvas.width=width;
+    canvas.height=height;
+    layoutSize=width;
+  }
+  ctx.setTransform(width/W,0,0,height/H,0,0);
+  const background=ctx.createLinearGradient(0,0,W,H);
+  background.addColorStop(0,"#112c43");background.addColorStop(1,"#081421");
+  ctx.fillStyle=background;ctx.fillRect(0,0,W,H);
+  ctx.lineWidth=1;ctx.strokeStyle="#37658655";ctx.beginPath();
+  for(let x=20;x<W;x+=20){ctx.moveTo(x,0);ctx.lineTo(x,H);}
+  for(let y=20;y<H;y+=20){ctx.moveTo(0,y);ctx.lineTo(W,y);}
+  ctx.stroke();
+  ctx.strokeStyle="#5696bc";ctx.strokeRect(1,1,W-2,H-2);
+  const current=levels[level];
+  for(const [x,y,w,h] of current.walls) {
+    ctx.fillStyle="#6c263b";ctx.fillRect(x,y,w,h);
+    ctx.strokeStyle="#ff8398";ctx.strokeRect(x+.5,y+.5,w-1,h-1);
+  }
+  current.gates.forEach(([x,y],i)=>{
+    const active=i<(ball?.gates||0);
+    circle(x,y,18,active?"#77ffc7":"#ffca72",active?"#144539":"#553719");
+    ctx.fillStyle=active?"#77ffc7":"#ffe0a3";ctx.font="bold 15px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(String(i+1),x,y);
+  });
+  const [gx,gy]=current.target;
+  ctx.save();ctx.shadowColor="#77ffc7";ctx.shadowBlur=14;ctx.lineWidth=2;
+  circle(gx,gy,20,"#77ffc7","#133c35");circle(gx,gy,11,"#77ffc7");ctx.restore();
+  if(phase==="aim") {
+    const guide=newBall();
+    ctx.strokeStyle="#aadcf0cc";ctx.setLineDash([4,6]);ctx.beginPath();ctx.moveTo(guide.x,guide.y);
+    for(let step=0;step<220&&!guide.end;step++){advance(guide);ctx.lineTo(guide.x,guide.y);}
+    ctx.stroke();ctx.setLineDash([]);
+  }
+  const light=ball||START;
+  for(let i=0;i<trail.length;i++){
+    const {x,y}=trail[i];
+    ctx.globalAlpha=(i+1)/trail.length*.35;
+    circle(x,y,3+i/trail.length*3,null,"#64dfff");
+  }
+  ctx.globalAlpha=1;
+  ctx.save();ctx.shadowColor="#8bebff";ctx.shadowBlur=18;circle(light.x,light.y,R,"#fff","#a4edff");ctx.restore();
+}
+function sync(message) {
+  id("name").textContent=(level+1)+" · "+levels[level].name;
+  id("goal").textContent=levels[level].goal;
+  id("status").textContent=message;
+  id("fire").disabled=phase!=="aim";
+  id("left").disabled=id("right").disabled=phase!=="aim";
+  id("next").hidden=phase!=="won"||level===levels.length-1;
+  id("levels").querySelectorAll("button").forEach((button,i)=>button.setAttribute("aria-current",String(i===level)));
+  draw();
+}
+function start(index=level) {
+  cancelAnimationFrame(frame);
+  level=index;angle=levels[index].angle;phase="aim";ball=null;trail=[];shot=0;
+  sync("移動瞄準線，看看光球會往哪裡反彈。");
+}
+function animate(time) {
+  accumulator+=Math.min(75,time-previousTime);
+  previousTime=time;
+  while(accumulator>=1000/120&&!ball.end) {
+    accumulator-=1000/120;
+    if(ball.steps%3===0) {
+      trail.push({x:ball.x,y:ball.y});
+      if(trail.length>27)trail.shift();
+    }
+    advance(ball);
+  }
+  if(ball.end==="delivered") {
+    phase="won";
+    sync((level===levels.length-1?"全部送達！":"派送成功！")+" 第 "+shot+" 次發射 · 反彈 "+ball.bounces+" 次。");
+  } else if(ball.end) {
+    const message=ball.end;
+    phase="aim";ball=null;trail=[];
+    sync(message);
+  } else {
+    draw();
+    frame=requestAnimationFrame(animate);
+  }
+}
+function fire() {
+  if(phase!=="aim")return;
+  phase="flight";ball=newBall();trail=[];shot++;
+  previousTime=performance.now();accumulator=0;
+  sync("光球飛行中…");
+  frame=requestAnimationFrame(animate);
+}
+function aim(value) {
+  if(phase!=="aim")return;
+  angle=clamp(value,-82,82);
+  draw();
+}
+function aimPointer(event) {
+  const box=canvas.getBoundingClientRect();
+  const x=(event.clientX-box.left)*W/box.width;
+  const y=(event.clientY-box.top)*H/box.height;
+  aim(Math.atan2(x-START.x,Math.max(1,START.y-y))*180/Math.PI);
+}
+canvas.addEventListener("pointerdown",event=>{canvas.setPointerCapture(event.pointerId);aimPointer(event);});
+canvas.addEventListener("pointermove",event=>{if(canvas.hasPointerCapture(event.pointerId))aimPointer(event);});
+canvas.addEventListener("keydown",event=>{
+  if(!["ArrowLeft","ArrowRight"," ","Enter"].includes(event.key))return;
+  event.preventDefault();
+  if(event.key==="ArrowLeft")aim(angle-1);
+  else if(event.key==="ArrowRight")aim(angle+1);
+  else fire();
+});
+levels.forEach(({name},index)=>{
+  const button=document.createElement("button");
+  button.textContent=String(index+1);
+  button.setAttribute("aria-label",(index+1)+" "+name);
+  button.onclick=()=>start(index);
+  id("levels").append(button);
+});
+id("fire").onclick=fire;
+id("retry").onclick=()=>start();
+id("next").onclick=()=>start(level+1);
+id("left").onclick=()=>aim(angle-1);
+id("right").onclick=()=>aim(angle+1);
+start(0);
+new ResizeObserver(draw).observe(canvas);
+</script></body></html>
