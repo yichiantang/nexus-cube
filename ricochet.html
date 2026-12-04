@@ -62,7 +62,7 @@ canvas{display:block;width:100%;aspect-ratio:9/10;touch-action:none;border-radiu
 .launch{display:grid;margin-top:8px}
 .launch button{min-height:44px;padding:4px;border:1px solid #706c60;border-radius:7px;background:#363832;color:#fff2db;font-size:17px}
 #fire{
-  touch-action:none;user-select:none;font-weight:850;letter-spacing:.08em;
+  touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;font-weight:850;letter-spacing:.08em;
   background:linear-gradient(175deg,#eb775a,#be4932);border-color:#f7a47b;color:#fff6e5;box-shadow:inset 0 -3px #7f2e23;
 }
 #fire:hover:not(:disabled){background:linear-gradient(175deg,#fa8d6c,#d45b3f)}
@@ -80,6 +80,9 @@ dialog{
 dialog h2{font-size:18px}
 dialog p{margin:8px 0 12px;color:var(--muted)}
 dialog::backdrop{background:#0b0714dd}
+#winDialog{text-align:center;border-color:#ad67c9;padding:21px 16px}
+#winDialog h2{font-size:24px;color:#ffccfb}
+#winDialog p{margin:6px 0 0}
 </style>
 </head>
 <body><main>
@@ -98,8 +101,11 @@ dialog::backdrop{background:#0b0714dd}
 </div>
 <p id="instructions" class="sr-only">点选球场瞄准。长按发射蓄力，松手即发射。</p>
 <p id="goal" class="sr-only"></p><p id="status" role="status"></p><p id="hintNote" aria-live="polite" hidden></p>
-<div class="actions"><button id="next" class="primary" hidden>下一关</button><button id="retry">重试</button></div>
+<div class="actions"><button id="retry">重试</button></div>
 </aside></div>
+<dialog id="winDialog" aria-labelledby="winTitle" aria-describedby="winMessage">
+<h2 id="winTitle">恭喜通关！</h2><p id="winMessage"></p>
+</dialog>
 <dialog id="hintOffer" aria-labelledby="hintOfferTitle">
 <h2 id="hintOfferTitle">要看提示吗？</h2>
 <form method="dialog" class="actions"><button value="cancel">继续闯关</button><button class="primary" value="watch">看广告拿提示</button></form>
@@ -157,6 +163,8 @@ const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
 let hintRevealed=false, failedShots=0, adInterval, adReady=false, adLevel;
 let power=62, powerPosition=-38, chargeStarted=null, initialPosition=-38, chargeFrame, ignoreFireClick=false;
+let touchId=null, advanceTimer;
+const ADVANCE_DELAY=1600;
 const HOLD_DELAY=200, METER_TRAVERSE=1000;
 const energyFor=value=>90+(MAX_ENERGY-90)*(value/100)**2;
 const rad=deg=>deg*Math.PI/180;
@@ -438,8 +446,7 @@ function sync(message) {
   updatePowerDisplay();
   id("hintNote").hidden=!hintRevealed;
   id("hintNote").textContent=hintRevealed?"先穿过发亮的这一颗封条。":"";
-  id("next").hidden=phase!=="won";
-  id("next").textContent=level===CAMPAIGN_LENGTH-1?"继续无尽":"下一关";
+  id("retry").disabled=phase==="won";
   draw();
 }
 function updateGateHud() {
@@ -447,6 +454,9 @@ function updateGateHud() {
   id("gateHud").textContent="封条 "+count+" / "+current.gates.length;
 }
 function start(index=level) {
+  clearTimeout(advanceTimer);
+  if(id("winDialog").open)id("winDialog").close();
+  touchId=null;
   cancelAnimationFrame(frame);
   cancelAnimationFrame(chargeFrame);
   chargeStarted=null;
@@ -483,6 +493,11 @@ function animate(time) {
     }
     const title=level===CAMPAIGN_LENGTH-1?"三千关全通关！":"派送成功！";
     sync(title+" 第 "+shot+" 次发射 · 反弹 "+ball.bounces+" 次。");
+    const nextLevel=level+1;
+    id("winTitle").textContent=nextLevel===CAMPAIGN_LENGTH?"恭喜！3000 关全部通关":"恭喜通关！";
+    id("winMessage").textContent="即将进入第 "+(nextLevel+1)+" 关";
+    id("winDialog").showModal();
+    advanceTimer=setTimeout(()=>start(nextLevel),ADVANCE_DELAY);
   } else if(ball.end) {
     const message=ball.end;
     phase="aim";trail=[];
@@ -551,14 +566,15 @@ function chargePosition(elapsed) {
   return (cycle<=180 ? cycle : 360-cycle)-90;
 }
 id("power").oninput=event=>setPowerPosition(Number(event.target.value));
-id("fire").addEventListener("pointerdown",event=>{
-  if(phase!=="aim"||event.button!==0)return;
-  id("fire").setPointerCapture(event.pointerId);
+const launchButton=id("fire");
+function beginCharge() {
+  if(phase!=="aim"||chargeStarted!==null)return false;
   chargeStarted=performance.now();
   initialPosition=powerPosition;
   chargeFrame=requestAnimationFrame(charge);
-});
-id("fire").addEventListener("pointerup",()=>{
+  return true;
+}
+function finishCharge() {
   if(chargeStarted===null)return;
   const elapsed=performance.now()-chargeStarted;
   chargeStarted=null;
@@ -566,14 +582,42 @@ id("fire").addEventListener("pointerup",()=>{
   setPowerPosition(elapsed<HOLD_DELAY?initialPosition:chargePosition(elapsed));
   ignoreFireClick=true;
   fire();
-});
-id("fire").addEventListener("pointercancel",()=>{
+}
+function cancelCharge() {
   if(chargeStarted===null)return;
   chargeStarted=null;
   cancelAnimationFrame(chargeFrame);
   setPowerPosition(initialPosition);
+}
+// Cancel native touch gestures on this button so iOS cannot open its text callout.
+launchButton.addEventListener("touchstart",event=>{
+  event.preventDefault();
+  if(touchId===null&&event.changedTouches.length&&beginCharge()){
+    touchId=event.changedTouches[0].identifier;
+  }
+},{passive:false});
+function endTouch(event,action) {
+  if(touchId===null||!Array.from(event.changedTouches).some(touch=>touch.identifier===touchId))return;
+  event.preventDefault();
+  touchId=null;
+  action();
+}
+launchButton.addEventListener("touchend",event=>endTouch(event,finishCharge),{passive:false});
+launchButton.addEventListener("touchcancel",event=>endTouch(event,cancelCharge),{passive:false});
+launchButton.addEventListener("pointerdown",event=>{
+  if(event.pointerType==="touch"||event.button!==0||!beginCharge())return;
+  launchButton.setPointerCapture(event.pointerId);
 });
-id("fire").onclick=event=>{
+launchButton.addEventListener("pointerup",event=>{
+  if(event.pointerType!=="touch")finishCharge();
+});
+launchButton.addEventListener("pointercancel",event=>{
+  if(event.pointerType!=="touch")cancelCharge();
+});
+for(const eventName of ["contextmenu","selectstart"]){
+  launchButton.addEventListener(eventName,event=>event.preventDefault());
+}
+launchButton.onclick=event=>{
   if(ignoreFireClick&&event.detail>0){ignoreFireClick=false;return;}
   ignoreFireClick=false;
   fire();
@@ -606,7 +650,7 @@ id("hintDialog").addEventListener("close",()=>{
   sync(id("status").textContent);
 });
 id("retry").onclick=()=>start();
-id("next").onclick=()=>start(level+1);
+id("winDialog").addEventListener("cancel",event=>event.preventDefault());
 start(best);
 new ResizeObserver(draw).observe(canvas);
 </script></body></html>
