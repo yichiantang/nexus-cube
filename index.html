@@ -15,7 +15,11 @@ h1{font-size:clamp(32px,7vw,66px);line-height:1;margin:0;letter-spacing:-.055em}
 .subtitle{margin:.55rem 0 0;color:var(--gold);font-size:.8rem;letter-spacing:.22em;text-transform:uppercase}
 .grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(270px,1fr);gap:16px}
 .stage,aside{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
-canvas{display:block;width:100%;height:clamp(280px,52vh,540px);background:radial-gradient(ellipse,#2d2942,#12121e 75%);touch-action:none;cursor:grab}
+.playbar{padding:14px 14px 10px;background:#222134;border-bottom:1px solid var(--line)}
+.playbar .primary{width:100%;font-size:1.05rem}
+.roundline{display:flex;justify-content:space-between;gap:10px;margin-bottom:9px;color:var(--gold);font-size:.8rem;font-variant-numeric:tabular-nums}
+.playbar p{margin:8px 0 0;min-height:1.5em}
+canvas{display:block;width:100%;height:clamp(280px,52vh,540px);background:radial-gradient(circle at 14% 24%,#ddd9 0 1px,transparent 2px),radial-gradient(circle at 77% 19%,#ffd78880 0 1px,transparent 2px),radial-gradient(circle at 88% 71%,#ddd9 0 1px,transparent 2px),radial-gradient(circle at 20% 80%,#ddd8 0 1px,transparent 2px),radial-gradient(ellipse,#383054,#131320 75%);touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
 .controls,.actions,.legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .controls{padding:12px;justify-content:center}
@@ -38,6 +42,7 @@ p{margin:0 0 14px}
 <header><div><h1>NEXUS CUBE</h1><p class="subtitle">Beyond Dimensions</p></div><button id="language">English</button></header>
 <div class="grid">
 <section class="stage" aria-label="NEXUS CUBE">
+<div class="playbar"><div class="roundline"><span id="round"></span><span id="score"></span></div><button class="primary" id="play"></button><p class="hint" id="playStatus" aria-live="polite"></p></div>
 <canvas id="cube" tabindex="0" aria-describedby="hint"></canvas>
 <div class="controls">
 <label><span id="layerLabel"></span> <select id="layer"></select></label>
@@ -46,7 +51,7 @@ p{margin:0 0 14px}
 </div></section>
 <aside>
 <h2 id="experiment"></h2><p class="hint" id="hint"></p>
-<div class="actions"><button class="primary" id="activate"></button><button id="fuse"></button></div>
+<div class="actions"><button id="activate"></button><button id="fuse"></button></div>
 <div class="legend" id="legend"></div>
 <label><span id="nodeLabel"></span> <select id="node"></select></label>
 <p id="report" aria-live="polite"></p>
@@ -62,14 +67,14 @@ const energies = [
   ["雷","Lightning","#ffd071"],["光","Light","#fff3bc"],["暗","Void","#c397ff"]
 ];
 const copy = [
-  {experiment:"能量实验",hint:"拖动旋转，点击节点查看。选择同属性的相邻节点组，尝试融合。",layerLabel:"层",nodeLabel:"节点",activate:"激活空间",fuse:"融合能量",free:"免费试玩 · 无充值、提现或现金奖励",all:"全部",pick:"选择节点",ready:"空间已激活。中央核心独立于六种能量。",core:"中央核心",group:"相连节点",total:"空间总能量",fused:"融合完成",spent:"消耗"},
-  {experiment:"Energy lab",hint:"Drag to rotate and tap a node to inspect it. Fuse a group of adjacent nodes with matching energy.",layerLabel:"Layer",nodeLabel:"Node",activate:"Activate space",fuse:"Fuse energy",free:"Free demo · No deposits, withdrawals or cash rewards",all:"All",pick:"Select a node",ready:"Space activated. The central core is separate from the six energies.",core:"Central core",group:"Connected nodes",total:"Total energy",fused:"Fusion complete",spent:"Consumed"}
+  {experiment:"能量实验",round:"轮次",score:"融合节点",hint:"拖动旋转，点击节点查看。选择同属性的相邻节点组，尝试融合。",layerLabel:"层",nodeLabel:"节点",activate:"重排节点",start:"开始第一轮",guide:"点魔方上的发光节点，或按上方按钮直接融合。",playFuse:"融合发光节点",next:"开始下一轮",intro:"旋转魔方，连接同属性的能量。",fallback:"选择相连的同属性能量球，或按上方按钮定位。",find:"定位可融合节点",fuse:"融合能量",free:"免费试玩 · 无充值、提现或现金奖励",all:"全部",pick:"选择节点",ready:"空间已激活。中央核心独立于六种能量。",core:"中央核心",group:"相连节点",total:"空间总能量",fused:"融合完成",spent:"消耗"},
+  {experiment:"Energy lab",round:"Round",score:"Nodes fused",hint:"Drag to rotate and tap a node to inspect it. Fuse a group of adjacent nodes with matching energy.",layerLabel:"Layer",nodeLabel:"Node",activate:"Shuffle nodes",start:"Start round",guide:"Tap a glowing node or use the button above to fuse the group.",playFuse:"Fuse glowing nodes",next:"Play next round",intro:"Rotate the cube and fuse neighboring nodes that share an energy.",fallback:"Select matching neighbors, or use the button to find a group.",find:"Find a matching group",fuse:"Fuse energy",free:"Free demo · No deposits, withdrawals or cash rewards",all:"All",pick:"Select a node",ready:"Space activated. The central core is separate from the six energies.",core:"Central core",group:"Connected nodes",total:"Total energy",fused:"Fusion complete",spent:"Consumed"}
 ];
 const nodes = Array.from({length:27}, (_, i) => ({
   i, x:i%3-1, y:Math.floor(i/3)%3-1, z:Math.floor(i/9)-1, kind:-1, eu:0
 }));
 let lang=0, selected=-1, layer="all", yaw=-.63, pitch=.42, zoom=1;
-let result=null, projected=[], pulseUntil=0;
+let result=null, projected=[], pulseUntil=0, round=0, fusedCount=0;
 const pointers = new Map();
 let moved=false;
 function groupOf(index) {
@@ -111,6 +116,14 @@ function sync() {
   byId("legend").replaceChildren(...chips);
   const group=groupOf(selected);
   byId("fuse").disabled=group.length<2;
+  byId("round").textContent=t.round+" "+Math.max(1,round);
+  byId("score").textContent=t.score+" "+fusedCount;
+  byId("play").textContent=!round ? t.start : result ? t.next : t.playFuse;
+  byId("play").disabled=false;
+  if (round && !result && group.length<2) byId("play").textContent=t.find;
+  byId("playStatus").textContent=!round ? t.intro
+    : result ? t.fused+" · "+result.count+" → 1 · "+t.spent+" "+result.spent+" EU"
+    : group.length>=2 ? t.guide : t.fallback;
   const total=nodes.reduce((sum,node)=>sum+node.eu,0);
   const detail=result ? t.fused+" · "+result.count+" → 1 · "+t.spent+" "+result.spent+" EU"
     : selected<0 ? t.ready : label(nodes[selected])+" · "+t.group+" "+group.length;
@@ -158,7 +171,11 @@ function draw() {
     ctx.globalAlpha=node.kind>=0 && !node.eu ? .25 : 1;
     ctx.shadowColor=color;
     ctx.shadowBlur=active?24:10;
-    ctx.fillStyle=color;
+    const glow=ctx.createRadialGradient(x-radius*.3,y-radius*.4,0,x,y,radius);
+    glow.addColorStop(0,"#ffffff");
+    glow.addColorStop(.48,color);
+    glow.addColorStop(1,color+"a0");
+    ctx.fillStyle=glow;
     ctx.beginPath();
     ctx.arc(x,y,radius,0,Math.PI*2);
     ctx.fill();
@@ -170,6 +187,23 @@ function draw() {
       ctx.arc(x,y,radius+4,0,Math.PI*2);
       ctx.stroke();
     }
+    if (active && now<pulseUntil) {
+      const progress=Math.max(0,1-(pulseUntil-now)/700);
+      ctx.globalAlpha=1-progress;
+      ctx.strokeStyle=color;
+      ctx.lineWidth=2;
+      ctx.beginPath();
+      ctx.arc(x,y,radius+progress*60,0,Math.PI*2);
+      ctx.stroke();
+      ctx.fillStyle=color;
+      for (let spark=0;spark<12;spark++) {
+        const angle=spark*Math.PI/6;
+        const distance=radius+progress*(34+spark%3*18);
+        ctx.beginPath();
+        ctx.arc(x+Math.cos(angle)*distance,y+Math.sin(angle)*distance,2,0,Math.PI*2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 }
@@ -178,10 +212,25 @@ function select(index) {
   result=null;
   sync();
 }
+function startRound() {
+  round++;
+  layer="all";
+  yaw=-.63;
+  pitch=.42;
+  zoom=1;
+  activate();
+}
 function activate() {
   for (const node of nodes) {
     node.kind=node.i===13 ? -1 : Math.floor(Math.random()*energies.length);
     node.eu=node.kind<0 ? 0 : 8+Math.floor(Math.random()*9);
+  }
+  if (round) {
+    const node=nodes[21];
+    nodes[22].kind=node.kind;
+    nodes[24].kind=node.kind;
+    select(node.i);
+    return;
   }
   if (!nodes.some(node=>groupOf(node.i).length>1)) nodes[1].kind=nodes[0].kind;
   select(-1);
@@ -198,7 +247,8 @@ function fuse() {
   for (const node of group) node.eu=0;
   nodes[selected].eu=total-spent;
   result={count:group.length,spent};
-  pulseUntil=performance.now()+700;
+  fusedCount+=group.length;
+  pulseUntil=performance.now()+(matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 700);
   sync();
   requestAnimationFrame(animate);
 }
@@ -243,7 +293,20 @@ byId("layer").addEventListener("change",event=>{
 });
 byId("node").addEventListener("change",event=>select(Number(event.target.value)));
 byId("language").onclick=()=>{lang=1-lang;sync();};
-byId("activate").onclick=activate;
+byId("play").onclick=()=>{
+  if (!round || result) startRound();
+  else if (groupOf(selected).length>1) fuse();
+  else {
+    const match=nodes.find(node=>groupOf(node.i).length>1);
+    if (match) {
+      layer="all";
+      select(match.i);
+    } else {
+      startRound();
+    }
+  }
+};
+byId("activate").onclick=startRound;
 byId("fuse").onclick=fuse;
 byId("left").onclick=()=>{yaw-=Math.PI/8;draw();};
 byId("right").onclick=()=>{yaw+=Math.PI/8;draw();};
