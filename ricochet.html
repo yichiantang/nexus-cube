@@ -27,7 +27,10 @@ h2{font-size:1.15rem}
 .power{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-top:10px;color:var(--mint);font-size:.9rem}.power input{grid-column:span 2;width:100%;margin:0;accent-color:var(--mint);min-height:27px}.power-scale{grid-column:span 2;display:flex;justify-content:space-between;color:var(--dim);font-size:.77rem;margin-top:-2px}#fire{touch-action:none;user-select:none}
 .controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .controls button{flex:1;white-space:nowrap}
-#next[hidden],#backTrial[hidden]{display:none}
+#next[hidden],#backTrial[hidden],#hintButton[hidden],#hintNote[hidden]{display:none}
+#hintNote{color:var(--mint);font-size:.9rem;margin:8px 0 0}
+dialog{width:min(360px,calc(100% - 30px));color:var(--ink);background:#102438;border:1px solid var(--edge);border-radius:14px;padding:16px}
+dialog::backdrop{background:#081421cc}
 @media(max-width:610px){.layout{grid-template-columns:1fr}header{align-items:start}.board{width:min(100%,395px);margin:auto}aside{width:min(100%,395px);margin:auto}}
 </style>
 </head>
@@ -42,8 +45,13 @@ h2{font-size:1.15rem}
 <label class="power" for="power"><span>發射力度</span><output id="powerText" for="power"></output><input type="range" id="power" min="-90" max="90" value="-38" aria-describedby="powerScale"><span class="power-scale" id="powerScale"><span>最輕</span><span>最強</span><span>最輕</span></span></label>
 <div class="controls"><button id="left" aria-label="往左微調">↶</button><button id="fire" class="primary">發射</button><button id="right" aria-label="往右微調">↷</button></div>
 <p id="status" role="status"></p>
+<div class="controls"><button id="hintButton" hidden>看廣告拿提示</button></div><p id="hintNote" aria-live="polite" hidden></p>
 <div class="controls"><button id="next" class="primary" hidden>下一關</button><button id="retry">重新開始</button><button id="backTrial" hidden>返回無盡</button></div>
 </aside></div>
+<dialog id="hintDialog" aria-labelledby="hintTitle">
+<h2 id="hintTitle">模擬廣告</h2><p class="hint" id="adCountdown" role="status"></p>
+<form method="dialog" class="controls"><button value="cancel">取消</button><button id="claimHint" class="primary" value="claim" disabled>顯示提示</button></form>
+</dialog>
 </main>
 <script>
 "use strict";
@@ -51,16 +59,17 @@ const W=360,H=400,R=8,GATE_COST=42,MAX_ENERGY=2590,START={x:180,y:350};
 const tutorials=[
   {name:"第一次派送",goal:"將光球送進綠色收件口。",target:[180,62],walls:[],gates:[],angle:0},
   {name:"借牆繞路",goal:"紅色擋板會攔下光球。試著借左右牆反彈。",target:[180,65],walls:[[100,150,160,40]],gates:[],angle:22},
-  {name:"雙封條快遞",goal:"以任意順序穿過兩個金色封條，再到綠色收件口。",target:[115,59],walls:[[153,83,65,47]],gates:[[325,282],[37,123]],angle:48}
+  {name:"雙封條快遞",goal:"以任意順序穿過兩個金色封條，再到綠色收件口。",target:[115,59],walls:[[153,83,65,47]],gates:[[325,282],[37,123]],angle:48,hintGate:0}
 ];
 const deflectionTrial={
   name:"偏轉封條挑戰",
   goal:"穿過金色封條與紫色封條，再送到綠色收件口。紫色封條會讓球順時針偏轉 30°，每次發射只觸發一次。",
-  target:[73,60],walls:[[112,66,65,26]],gates:[[275,297],[110,120,30]],angle:-17
+  target:[73,60],walls:[[112,66,65,26]],gates:[[275,297],[110,120,30]],angle:-17,hintGate:0
 };
 const id=name=>document.getElementById(name);
 const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
+let hintRevealed=false, adInterval, adReady=false, adLevel;
 let power=62, powerPosition=-38, chargeStarted=null, initialPosition=-38, chargeFrame, ignoreFireClick=false;
 const HOLD_DELAY=200, METER_TRAVERSE=1000;
 const energyFor=value=>90+(MAX_ENERGY-90)*(value/100)**2;
@@ -111,11 +120,12 @@ function buildLevel(index) {
       walls.push(candidate);
     }
     const layout={...base,target,gates,walls};
-    if(hasSoftLanding(layout,solution))return layout;
+    const landing=hasSoftLanding(layout,solution);
+    if(landing)return {...layout,hintGate:landing.firstGate};
   }
   // This simple bank remains playable if the sampled paths intersect too often.
   const direction=index%2?1:-1;
-  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]]};
+  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]],hintGate:0};
 }
 function hasSoftLanding(course,direction) {
   const practice={...course,arrivalMax:Infinity};
@@ -127,7 +137,7 @@ function hasSoftLanding(course,direction) {
   for(let strength=low;strength<=Math.min(100,low+8);strength++){
     const trial=newBall(direction,strength);
     while(!trial.end)advance(trial,course);
-    if(trial.end==="delivered")return true;
+    if(trial.end==="delivered")return {firstGate:trial.gates.values().next().value};
   }
   return false;
 }
@@ -209,6 +219,10 @@ function draw() {
   current.gates.forEach(([x,y,turn],i)=>{
     const active=ball?.gates.has(i);
     const color=active?"#77ffc7":turn?"#d2b5ff":"#ffca72";
+    if(hintRevealed&&current.hintGate===i) {
+      ctx.save();ctx.shadowColor="#77ffc7";ctx.shadowBlur=14;ctx.lineWidth=3;
+      circle(x,y,ring+6,"#77ffc7");ctx.restore();
+    }
     circle(x,y,ring,color,active?"#144539":turn?"#392b65":"#553719");
     if(turn) {
       ctx.font="bold "+Math.max(13,ring)+"px system-ui";
@@ -249,6 +263,10 @@ function sync(message) {
   id("power").setAttribute("aria-valuetext", power+"% 力度");
   id("powerText").textContent=power+"%";
   id("left").disabled=id("right").disabled=phase!=="aim";
+  id("hintButton").hidden=current.hintGate===undefined;
+  id("hintButton").disabled=hintRevealed||phase!=="aim";
+  id("hintNote").hidden=!hintRevealed;
+  id("hintNote").textContent=hintRevealed?"先穿過發亮的這一顆封條。":"";
   id("backTrial").hidden=level!==-1||phase==="won";
   id("next").hidden=phase!=="won";
   id("next").textContent=level===-1 ? "繼續無盡" : "下一關";
@@ -259,6 +277,7 @@ function start(index=level) {
   cancelAnimationFrame(frame);
   cancelAnimationFrame(chargeFrame);
   chargeStarted=null;
+  hintRevealed=false;
   level=index;current=buildLevel(level);angle=current.angle;phase="aim";ball=null;trail=[];shot=0;
   sync("移動瞄準線，看看光球會往哪裡反彈。");
 }
@@ -385,6 +404,31 @@ id("fire").onclick=event=>{
   ignoreFireClick=false;
   fire();
 };
+function offerHint() {
+  if(phase!=="aim"||hintRevealed||current.hintGate===undefined)return;
+  const dialog=id("hintDialog");
+  const deadline=performance.now()+3000;
+  adLevel=level;
+  adReady=false;
+  dialog.returnValue="";
+  function updateCountdown() {
+    const seconds=Math.max(0,Math.ceil((deadline-performance.now())/1000));
+    adReady=seconds===0;
+    id("claimHint").disabled=!adReady;
+    id("adCountdown").textContent=adReady?"已完成，可以解鎖第一顆封條提示。":"還有 "+seconds+" 秒可以領取提示。";
+    if(adReady)clearInterval(adInterval);
+  }
+  updateCountdown();
+  dialog.showModal();
+  adInterval=setInterval(updateCountdown,150);
+}
+id("hintButton").onclick=offerHint;
+id("hintDialog").addEventListener("close",()=>{
+  clearInterval(adInterval);
+  if(id("hintDialog").returnValue!=="claim"||!adReady||adLevel!==level)return;
+  hintRevealed=true;
+  sync(id("status").textContent);
+});
 id("retry").onclick=()=>start();
 id("backTrial").onclick=()=>start(best);
 id("next").onclick=()=>start(level===-1?best:level+1);
