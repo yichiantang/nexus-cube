@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10101a">
+<title>NEXUS CUBE · Beyond Dimensions</title>
+<style>
+:root{color-scheme:dark;--ink:#f4efdf;--muted:#bdb9c7;--gold:#ffd78a;--line:#474052;--panel:#191927}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 45% 0,#242037,#10101a 55%);color:var(--ink);font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+main{max-width:1100px;margin:auto;padding:clamp(16px,4vw,48px)}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px}
+h1{font-size:clamp(32px,7vw,66px);line-height:1;margin:0;letter-spacing:-.055em}
+.subtitle{margin:.55rem 0 0;color:var(--gold);font-size:.8rem;letter-spacing:.22em;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(270px,1fr);gap:16px}
+.stage,aside{background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+canvas{display:block;width:100%;height:clamp(280px,52vh,540px);background:radial-gradient(ellipse,#2d2942,#12121e 75%);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.controls,.actions,.legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.controls{padding:12px;justify-content:center}
+button,select{font:inherit;color:inherit;background:#262638;border:1px solid #655c73;border-radius:9px;padding:7px 11px;min-height:44px}
+button:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+button:disabled{opacity:.48}
+button.primary{background:var(--gold);color:#201709;border-color:var(--gold);font-weight:700}
+aside{padding:18px}
+h2{font-size:1.1rem;margin:0 0 8px}
+p{margin:0 0 14px}
+.hint{color:var(--muted);font-size:.88rem}
+.legend{margin:15px 0;font-size:.84rem}
+.chip{display:inline-flex;align-items:center;gap:5px}
+.dot{width:.7em;height:.7em;border-radius:50%;background:var(--color)}
+#report{min-height:4.5em;margin-top:15px;overflow-wrap:anywhere}
+@media(max-width:720px){.grid{grid-template-columns:1fr}header{margin-bottom:16px}}
+</style>
+</head>
+<body><main>
+<header><div><h1>NEXUS CUBE</h1><p class="subtitle">Beyond Dimensions</p></div><button id="language">English</button></header>
+<div class="grid">
+<section class="stage" aria-label="NEXUS CUBE">
+<canvas id="cube" tabindex="0" aria-describedby="hint"></canvas>
+<div class="controls">
+<label><span id="layerLabel"></span> <select id="layer"></select></label>
+<button id="left" aria-label="Rotate left">←</button><button id="right" aria-label="Rotate right">→</button>
+<button id="smaller" aria-label="Zoom out">−</button><button id="larger" aria-label="Zoom in">+</button>
+</div></section>
+<aside>
+<h2 id="experiment"></h2><p class="hint" id="hint"></p>
+<div class="actions"><button class="primary" id="activate"></button><button id="fuse"></button></div>
+<div class="legend" id="legend"></div>
+<label><span id="nodeLabel"></span> <select id="node"></select></label>
+<p id="report" aria-live="polite"></p>
+<p class="hint" id="free"></p>
+</aside></div></main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const canvas = byId("cube");
+const ctx = canvas.getContext("2d");
+const energies = [
+  ["火","Fire","#ff7768"],["水","Water","#65b9ff"],["木","Wood","#8be28e"],
+  ["雷","Lightning","#ffd071"],["光","Light","#fff3bc"],["暗","Void","#c397ff"]
+];
+const copy = [
+  {experiment:"能量实验",hint:"拖动旋转，点击节点查看。选择同属性的相邻节点组，尝试融合。",layerLabel:"层",nodeLabel:"节点",activate:"激活空间",fuse:"融合能量",free:"免费试玩 · 无充值、提现或现金奖励",all:"全部",pick:"选择节点",ready:"空间已激活。中央核心独立于六种能量。",core:"中央核心",group:"相连节点",total:"空间总能量",fused:"融合完成",spent:"消耗"},
+  {experiment:"Energy lab",hint:"Drag to rotate and tap a node to inspect it. Fuse a group of adjacent nodes with matching energy.",layerLabel:"Layer",nodeLabel:"Node",activate:"Activate space",fuse:"Fuse energy",free:"Free demo · No deposits, withdrawals or cash rewards",all:"All",pick:"Select a node",ready:"Space activated. The central core is separate from the six energies.",core:"Central core",group:"Connected nodes",total:"Total energy",fused:"Fusion complete",spent:"Consumed"}
+];
+const nodes = Array.from({length:27}, (_, i) => ({
+  i, x:i%3-1, y:Math.floor(i/3)%3-1, z:Math.floor(i/9)-1, kind:-1, eu:0
+}));
+let lang=0, selected=-1, layer="all", yaw=-.63, pitch=.42, zoom=1;
+let result=null, projected=[], pulseUntil=0;
+const pointers = new Map();
+let moved=false;
+function groupOf(index) {
+  const first=nodes[index];
+  if (!first || first.kind<0 || first.eu===0) return [];
+  const group=[first];
+  for (const member of group) {
+    for (const node of nodes) {
+      const distance=Math.abs(member.x-node.x)+Math.abs(member.y-node.y)+Math.abs(member.z-node.z);
+      if (distance===1 && node.kind===first.kind && node.eu>0 && !group.includes(node)) group.push(node);
+    }
+  }
+  return group;
+}
+function label(node) {
+  const name=node.kind<0 ? copy[lang].core : energies[node.kind][lang];
+  return (node.i+1) + " · " + name + " · " + node.eu + " EU";
+}
+function options(element, values, current) {
+  element.replaceChildren(...values.map(([value,text]) => new Option(text,value)));
+  element.value=current;
+}
+function sync() {
+  const t=copy[lang];
+  for (const id of ["experiment","hint","layerLabel","nodeLabel","activate","fuse","free"]) byId(id).textContent=t[id];
+  document.documentElement.lang=lang ? "en" : "zh-Hans";
+  byId("language").textContent=lang ? "中文" : "English";
+  options(byId("layer"),[["all",t.all],["1","1"],["0","2"],["-1","3"]],layer);
+  options(byId("node"),[["-1",t.pick],...nodes.filter(visible).map(n=>[String(n.i),label(n)])],String(selected));
+  const chips=energies.map(([zh,en,color]) => {
+    const chip=document.createElement("span");
+    chip.className="chip";
+    const dot=document.createElement("span");
+    dot.className="dot";
+    dot.style.setProperty("--color",color);
+    chip.append(dot, lang ? en : zh);
+    return chip;
+  });
+  byId("legend").replaceChildren(...chips);
+  const group=groupOf(selected);
+  byId("fuse").disabled=group.length<2;
+  const total=nodes.reduce((sum,node)=>sum+node.eu,0);
+  const detail=result ? t.fused+" · "+result.count+" → 1 · "+t.spent+" "+result.spent+" EU"
+    : selected<0 ? t.ready : label(nodes[selected])+" · "+t.group+" "+group.length;
+  byId("report").textContent=detail+" / "+t.total+" "+total+" EU";
+  draw();
+}
+function visible(node) { return layer==="all" || node.y===Number(layer); }
+function draw() {
+  const width=canvas.clientWidth, height=canvas.clientHeight, scale=devicePixelRatio||1;
+  const pixelsWide=Math.round(width*scale), pixelsHigh=Math.round(height*scale);
+  if (canvas.width!==pixelsWide || canvas.height!==pixelsHigh) {
+    canvas.width=pixelsWide;
+    canvas.height=pixelsHigh;
+  }
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.clearRect(0,0,width,height);
+  const unit=Math.min(width,height)*.19*zoom;
+  projected=nodes.filter(visible).map(node=>{
+    const x=node.x*Math.cos(yaw)-node.z*Math.sin(yaw);
+    const z=node.x*Math.sin(yaw)+node.z*Math.cos(yaw);
+    const y=node.y*Math.cos(pitch)-z*Math.sin(pitch);
+    const depth=node.y*Math.sin(pitch)+z*Math.cos(pitch);
+    const perspective=5/(5-depth);
+    return {node,x:width/2+x*unit*perspective,y:height/2-y*unit*perspective,
+      depth,r:Math.max(7,unit*.19*perspective)};
+  }).sort((a,b)=>a.depth-b.depth);
+  const group=groupOf(selected);
+  ctx.strokeStyle="#83789480";
+  ctx.lineWidth=1;
+  ctx.beginPath();
+  for (const [index,a] of projected.entries()) {
+    for (const b of projected.slice(index+1)) {
+      if (Math.abs(a.node.x-b.node.x)+Math.abs(a.node.y-b.node.y)+Math.abs(a.node.z-b.node.z)!==1) continue;
+      ctx.moveTo(a.x,a.y);
+      ctx.lineTo(b.x,b.y);
+    }
+  }
+  ctx.stroke();
+  const now=performance.now();
+  for (const {node,x,y,r} of projected) {
+    const color=node.kind<0 ? "#f9f2ff" : energies[node.kind][2];
+    const active=node.i===selected;
+    const radius=r*(active && now<pulseUntil ? 1+Math.sin((pulseUntil-now)/115)*.22 : 1);
+    ctx.save();
+    ctx.globalAlpha=node.kind>=0 && !node.eu ? .25 : 1;
+    ctx.shadowColor=color;
+    ctx.shadowBlur=active?24:10;
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.arc(x,y,radius,0,Math.PI*2);
+    ctx.fill();
+    if (active || group.includes(node)) {
+      ctx.shadowBlur=0;
+      ctx.strokeStyle=active?"#fff":"#fff9";
+      ctx.lineWidth=active?2:1;
+      ctx.beginPath();
+      ctx.arc(x,y,radius+4,0,Math.PI*2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+function select(index) {
+  selected=index;
+  result=null;
+  sync();
+}
+function activate() {
+  for (const node of nodes) {
+    node.kind=node.i===13 ? -1 : Math.floor(Math.random()*energies.length);
+    node.eu=node.kind<0 ? 0 : 8+Math.floor(Math.random()*9);
+  }
+  if (!nodes.some(node=>groupOf(node.i).length>1)) nodes[1].kind=nodes[0].kind;
+  select(-1);
+}
+function animate(now) {
+  draw();
+  if (now<pulseUntil) requestAnimationFrame(animate);
+}
+function fuse() {
+  const group=groupOf(selected);
+  if (group.length<2) return;
+  const total=group.reduce((sum,node)=>sum+node.eu,0);
+  const spent=Math.ceil(total*.2);
+  for (const node of group) node.eu=0;
+  nodes[selected].eu=total-spent;
+  result={count:group.length,spent};
+  pulseUntil=performance.now()+700;
+  sync();
+  requestAnimationFrame(animate);
+}
+function scaleBy(factor) {
+  zoom=Math.min(1.75,Math.max(.65,zoom*factor));
+  draw();
+}
+function gap() {
+  const [a,b]=pointers.values();
+  return Math.hypot(a.x-b.x,a.y-b.y);
+}
+canvas.addEventListener("pointerdown",event=>{
+  if (!pointers.size) moved=false;
+  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener("pointermove",event=>{
+  const previous=pointers.get(event.pointerId);
+  if (!previous) return;
+  const oldGap=pointers.size===2 ? gap() : 0;
+  const dx=event.clientX-previous.x, dy=event.clientY-previous.y;
+  if (Math.abs(dx)+Math.abs(dy)>2 || pointers.size>1) moved=true;
+  pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+  if (oldGap>0) scaleBy(gap()/oldGap);
+  else if (pointers.size===1 && moved) {
+    yaw+=dx*.01;
+    pitch=Math.max(-1.5,Math.min(1.5,pitch+dy*.01));
+    draw();
+  }
+});
+canvas.addEventListener("pointerup",event=>{
+  pointers.delete(event.pointerId);
+  if (moved || pointers.size) return;
+  const rect=canvas.getBoundingClientRect();
+  const node=projected.slice().reverse().find(p=>Math.hypot(event.clientX-rect.left-p.x,event.clientY-rect.top-p.y)<=p.r+6);
+  if (node) select(node.node.i);
+});
+canvas.addEventListener("pointercancel",event=>{pointers.delete(event.pointerId);moved=true;});
+byId("layer").addEventListener("change",event=>{
+  layer=event.target.value;
+  select(nodes[selected] && visible(nodes[selected]) ? selected : -1);
+});
+byId("node").addEventListener("change",event=>select(Number(event.target.value)));
+byId("language").onclick=()=>{lang=1-lang;sync();};
+byId("activate").onclick=activate;
+byId("fuse").onclick=fuse;
+byId("left").onclick=()=>{yaw-=Math.PI/8;draw();};
+byId("right").onclick=()=>{yaw+=Math.PI/8;draw();};
+byId("smaller").onclick=()=>scaleBy(1/1.15);
+byId("larger").onclick=()=>scaleBy(1.15);
+new ResizeObserver(draw).observe(canvas);
+activate();
+</script></body></html>
