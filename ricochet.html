@@ -24,7 +24,7 @@ aside{padding:14px;height:max-content}
 h2{font-size:1.15rem}
 .hint,#status{color:var(--dim);font-size:.9rem;margin:7px 0}
 #status{min-height:2.7em;color:var(--mint)}
-.power{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-top:10px;color:var(--mint);font-size:.9rem}.power input{grid-column:span 2;width:100%;accent-color:var(--mint);min-height:27px}#fire{touch-action:none;user-select:none}
+.power{display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin-top:10px;color:var(--mint);font-size:.9rem}.power input{grid-column:span 2;width:100%;margin:0;accent-color:var(--mint);min-height:27px}.power-scale{grid-column:span 2;display:flex;justify-content:space-between;color:var(--dim);font-size:.77rem;margin-top:-2px}#fire{touch-action:none;user-select:none}
 .controls{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
 .controls button{flex:1;white-space:nowrap}
 #next[hidden]{display:none}
@@ -39,7 +39,7 @@ h2{font-size:1.15rem}
 <h2 id="name"></h2>
 <p id="instructions" class="hint">在球場上點一下或拖動來瞄準，再按「發射」；也可以長按蓄力，放開就發射。</p>
 <p id="goal" class="hint"></p>
-<label class="power" for="power"><span>發射力度</span><output id="powerText" for="power"></output><input type="range" id="power" min="10" max="100" value="62"></label>
+<label class="power" for="power"><span>發射力度</span><output id="powerText" for="power"></output><input type="range" id="power" min="-90" max="90" value="-38" aria-describedby="powerScale"><span class="power-scale" id="powerScale"><span>最輕</span><span>最強</span><span>最輕</span></span></label>
 <div class="controls"><button id="left" aria-label="往左微調">↶</button><button id="fire" class="primary">發射</button><button id="right" aria-label="往右微調">↷</button></div>
 <p id="status" role="status"></p>
 <div class="controls"><button id="next" class="primary" hidden>下一關</button><button id="retry">重新開始</button></div>
@@ -56,7 +56,7 @@ const tutorials=[
 const id=name=>document.getElementById(name);
 const canvas=id("arena"), ctx=canvas.getContext("2d");
 let level, current, angle, phase, ball, trail, frame, previousTime, accumulator, shot, layoutSize;
-let power=62, chargeStarted=null, initialPower=62, chargeFrame, ignoreFireClick=false;
+let power=62, powerPosition=-38, chargeStarted=null, initialPosition=-38, chargeFrame, ignoreFireClick=false;
 const energyFor=value=>90+(MAX_ENERGY-90)*(value/100)**2;
 const rad=deg=>deg*Math.PI/180;
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
@@ -79,7 +79,7 @@ function buildLevel(index) {
   const travel=145+Math.min(455,difficulty*10);
   const base={
     name:"無盡派送",angle:0,radius,minBounces,
-    guideSteps:Math.max(65,220-difficulty*4)
+    guideSteps:Math.max(18,42-difficulty),arrivalMax:Math.max(70,145-difficulty*3)
   };
   for(let attempt=0;attempt<120;attempt++) {
     const solution=(random(2)?-1:1)*(48+random(35));
@@ -103,14 +103,26 @@ function buildLevel(index) {
       if(wallDistance(START,candidate)<38||path.some(point=>wallDistance(point,candidate)<R+radius+4))continue;
       walls.push(candidate);
     }
-    const layout={...base,target,gates,walls,limit:targetStep+125};
-    const check=newBall(solution,100);
-    while(!check.end)advance(check,layout);
-    if(check.end==="delivered")return layout;
+    const layout={...base,target,gates,walls};
+    if(hasSoftLanding(layout,solution))return layout;
   }
   // This simple bank remains playable if the sampled paths intersect too often.
   const direction=index%2?1:-1;
-  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]],limit:350};
+  return {...base,minBounces:1,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]]};
+}
+function hasSoftLanding(course,direction) {
+  const practice={...course,arrivalMax:Infinity};
+  const full=newBall(direction,100);
+  while(!full.end)advance(full,practice);
+  if(full.end!=="delivered")return false;
+  const used=MAX_ENERGY-full.energy;
+  const low=Math.max(10,Math.floor(100*Math.sqrt(Math.max(0,used-90)/(MAX_ENERGY-90))));
+  for(let strength=low;strength<=Math.min(100,low+8);strength++){
+    const trial=newBall(direction,strength);
+    while(!trial.end)advance(trial,course);
+    if(trial.end==="delivered")return true;
+  }
+  return false;
 }
 function newBall(direction=angle,strength=power) {
   return {...START,vx:Math.sin(rad(direction))*3,vy:-Math.cos(rad(direction))*3,
@@ -147,7 +159,9 @@ function advance(b,course=current) {
     }
   }
   if(near(b,course.target,radius)&&b.gates.size===course.gates.length&&b.bounces>=(course.minBounces||0)) {
-    b.end="delivered";
+    b.end=b.energy>(course.arrivalMax??Infinity)
+      ? "入港太快，光球衝過收件口。試著降低力度。"
+      : "delivered";
   } else if(b.energy<=0||b.steps>=1100) {
     b.end="能量耗盡，光球停下了。試著蓄力更久，或走更短的路。";
   }
@@ -206,11 +220,12 @@ function draw() {
 function sync(message) {
   id("name").textContent="第 "+(level+1)+" 關 · "+current.name;
   id("goal").textContent=current.goal||
-    "穿過全部 "+current.gates.length+" 道封條，順序自由。至少反彈 "+current.minBounces+" 次再送達。最高通關："+best;
+    "穿過全部 "+current.gates.length+" 道封條，順序自由。至少反彈 "+current.minBounces+" 次，最後低速入港。最高通關："+best;
   id("status").textContent=message;
   id("fire").disabled=phase!=="aim";
   id("power").disabled=phase!=="aim";
-  id("power").value=power;
+  id("power").value=powerPosition;
+  id("power").setAttribute("aria-valuetext", power+"% 力度");
   id("powerText").textContent=power+"%";
   id("left").disabled=id("right").disabled=phase!=="aim";
   id("next").hidden=phase!=="won";
@@ -291,24 +306,30 @@ tutorials.forEach(({name},index)=>{
   button.onclick=()=>start(index);
   id("levels").append(button);
 });
-function setPower(value) {
-  power=clamp(Math.round(value),10,100);
-  id("power").value=power;
+function setPowerPosition(value) {
+  powerPosition=clamp(Math.round(value),-90,90);
+  power=100-Math.abs(powerPosition);
+  id("power").value=powerPosition;
+  id("power").setAttribute("aria-valuetext", power+"% 力度");
   id("powerText").textContent=power+"%";
   draw();
 }
 function charge(time) {
   if(chargeStarted===null)return;
   const elapsed=time-chargeStarted;
-  if(elapsed>=200)setPower(10+(elapsed-200)*.09);
+  if(elapsed>=200)setPowerPosition(chargePosition(elapsed));
   chargeFrame=requestAnimationFrame(charge);
 }
-id("power").oninput=event=>setPower(Number(event.target.value));
+function chargePosition(elapsed) {
+  const side=initialPosition>0?1:-1;
+  return side*Math.max(0,90-(elapsed-200)*.09);
+}
+id("power").oninput=event=>setPowerPosition(Number(event.target.value));
 id("fire").addEventListener("pointerdown",event=>{
   if(phase!=="aim"||event.button!==0)return;
   id("fire").setPointerCapture(event.pointerId);
   chargeStarted=performance.now();
-  initialPower=power;
+  initialPosition=powerPosition;
   chargeFrame=requestAnimationFrame(charge);
 });
 id("fire").addEventListener("pointerup",()=>{
@@ -316,7 +337,7 @@ id("fire").addEventListener("pointerup",()=>{
   const elapsed=performance.now()-chargeStarted;
   chargeStarted=null;
   cancelAnimationFrame(chargeFrame);
-  setPower(elapsed<200?initialPower:10+(elapsed-200)*.09);
+  setPowerPosition(elapsed<200?initialPosition:chargePosition(elapsed));
   ignoreFireClick=true;
   fire();
 });
@@ -324,7 +345,7 @@ id("fire").addEventListener("pointercancel",()=>{
   if(chargeStarted===null)return;
   chargeStarted=null;
   cancelAnimationFrame(chargeFrame);
-  setPower(initialPower);
+  setPowerPosition(initialPosition);
 });
 id("fire").onclick=event=>{
   if(ignoreFireClick&&event.detail>0){ignoreFireClick=false;return;}
