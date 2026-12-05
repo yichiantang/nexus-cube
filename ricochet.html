@@ -120,7 +120,7 @@ dialog::backdrop{background:#0b0714dd}
 const W=360,H=400,R=8,GATE_COST=42,MAX_ENERGY=2590,START={x:180,y:350};
 const tutorials=[
   {name:"第一次派送",goal:"将光球送进绿色收件口。",target:[180,62],walls:[],gates:[],angle:0},
-  {name:"借墙绕路",goal:"红色挡板会拦下光球。试着借左右墙反弹。",target:[180,65],walls:[[100,150,160,40]],gates:[],angle:22},
+  {name:"借墙折返",goal:"先穿过左侧封条，再打向球场下方的收件口。",target:[107,304],walls:[[145,155,70,36]],gates:[[40,232]],angle:-40,hintGate:0,verifiedAim:-50},
   {name:"双封条快递",goal:"以任意顺序穿过两个金色封条，再到绿色收件口。",target:[115,59],walls:[[153,83,65,47]],gates:[[325,282],[37,123]],angle:48,hintGate:0}
 ];
 const CHAPTER_SIZE=100;
@@ -201,15 +201,19 @@ function buildLevel(index) {
     return Math.floor(seed/4294967296*max);
   };
   const firstChapter=index<CHAPTER_SIZE;
-  const gateCount=firstChapter ? Math.min(chapter.gates,1+Math.floor(index/24)) : chapter.gates;
+  const gateCount=firstChapter ? Math.min(chapter.gates,2+Math.floor(index/24)) : chapter.gates;
   const routeBounces=firstChapter&&index<35 ? 1 : chapter.bounces;
   const travel=firstChapter ? 140+Math.floor(within*.85) : chapter.travel+Math.floor(within*.25);
+  const upperTarget=index%2===0;
+  const rightLead=upperTarget;
+  const widthShift=(Math.floor(index/2)%2===0)?1:-1;
+  const onLeadSide=x=>rightLead?x>=224:x<=136;
   const base={
     name:chapter.name,angle:0,radius:chapter.radius,guideSteps:chapter.guide
   };
-  for(let attempt=0;attempt<(chapter.turnStops?480:240);attempt++) {
-    const solution=(random(2)?-1:1)*(43+random(40));
-    const targetStep=travel+random(45);
+  for(let attempt=0;attempt<1800;attempt++) {
+    const solution=(rightLead?1:-1)*(29+random(54));
+    const targetStep=travel+random(firstChapter?90:52);
     const turns=[];
     let path=trace(solution,targetStep,turns,base.radius);
     for(let turnIndex=0;turnIndex<chapter.turns;turnIndex++){
@@ -220,13 +224,20 @@ function buildLevel(index) {
     }
     const endpoint=path.at(-1);
     if(endpoint.bounces<routeBounces||near(endpoint,[START.x,START.y],48))continue;
+    if(upperTarget?endpoint.y>157:endpoint.y<243)continue;
+    if(widthShift*(endpoint.x-W/2)<-48)continue;
     const target=[endpoint.x,endpoint.y];
     const gates=[...turns];
     const spacing=chapter.spacing||34;
-    for(let i=1;gates.length<gateCount&&i<=gateCount*3;i++){
-      const point=path[Math.floor(i*(path.length-1)/(gateCount*3+1))];
-      if(gates.some(gate=>near(point,gate,spacing))||near(point,target,spacing)||near(point,[START.x,START.y],30))continue;
-      gates.push([point.x,point.y]);
+    const eligible=point=>!gates.some(gate=>near(point,gate,spacing))&&!near(point,target,spacing)&&!near(point,[START.x,START.y],30);
+    const lead=path.slice(18,55).find(point=>onLeadSide(point.x)&&eligible(point));
+    if(!lead)continue;
+    gates.push([lead.x,lead.y]);
+    const samples=Array.from({length:gateCount*4},(_,i)=>path[Math.floor((i+1)*(path.length-1)/(gateCount*4+1))]);
+    const nearSide=samples.filter(point=>rightLead?point.x>W*.52:point.x<W*.48);
+    for(const point of [...nearSide.slice(0,Math.floor(nearSide.length*.65)),...samples]){
+      if(gates.length>=gateCount)break;
+      if(eligible(point))gates.push([point.x,point.y]);
     }
     if(gates.length!==gateCount||turns.some((gate,i)=>near({x:gate[0],y:gate[1]},target,spacing)
       || turns.slice(0,i).some(other=>near({x:gate[0],y:gate[1]},other,spacing))))continue;
@@ -240,7 +251,7 @@ function buildLevel(index) {
     }
     const layout={...base,target,gates,walls};
     const landing=verifyRoute(layout,solution);
-    if(landing)return {...layout,hintGate:landing.firstGate,verifiedAim:solution};
+    if(landing&&onLeadSide(gates[landing.firstGate][0]))return {...layout,hintGate:landing.firstGate,verifiedAim:solution};
   }
   const direction=index%2?1:-1;
   return {...base,target:[180,65],gates:[[180+direction*155,222]],walls:[[100,150,160,40]],hintGate:0,fallback:true};
